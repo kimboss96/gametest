@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FPS Arena - Three.js</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+            background: #000;
+        }
+
+        #canvas {
+            display: block;
+            width: 100%;
+            height: 100vh;
+        }
+
+        #hud {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #00ff00;
+            font-size: 18px;
+            text-shadow: 0 0 10px rgba(0, 255, 0, 0.5);
+            font-family: 'Courier New', monospace;
+            z-index: 100;
+        }
+
+        #score {
+            margin-bottom: 10px;
+        }
+
+        #health {
+            margin-bottom: 10px;
+        }
+
+        #healthBar {
+            width: 200px;
+            height: 20px;
+            border: 2px solid #00ff00;
+            background: #000;
+            margin-top: 5px;
+        }
+
+        #healthBarFill {
+            height: 100%;
+            background: #00ff00;
+            width: 100%;
+            transition: width 0.1s linear;
+        }
+
+        #healthBarFill.low {
+            background: #ff0000;
+        }
+
+        #baseHealth {
+            margin-bottom: 10px;
+        }
+
+        #baseHealthBar {
+            width: 200px;
+            height: 20px;
+            border: 2px solid #ffff00;
+            background: #000;
+            margin-top: 5px;
+        }
+
+        #baseHealthBarFill {
+            height: 100%;
+            background: #ffff00;
+            width: 100%;
+            transition: width 0.1s linear;
+        }
+
+        #baseHealthBarFill.low {
+            background: #ff6600;
+        }
+
+        #crosshair {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 20px;
+            height: 20px;
+            border: 2px solid rgba(0, 255, 0, 0.5);
+            border-radius: 50%;
+            pointer-events: none;
+            z-index: 99;
+        }
+
+        #crosshair::before {
+            content: '';
+            position: absolute;
+            width: 2px;
+            height: 2px;
+            background: rgba(0, 255, 0, 0.8);
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+        }
+
+        #gameOver {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.9);
+            color: #ff0000;
+            padding: 40px;
+            text-align: center;
+            border: 3px solid #ff0000;
+            display: none;
+            z-index: 1000;
+            border-radius: 10px;
+        }
+
+        #gameOver h1 {
+            font-size: 48px;
+            margin-bottom: 20px;
+            text-shadow: 0 0 20px #ff0000;
+        }
+
+        #gameOver p {
+            font-size: 24px;
+            margin-bottom: 20px;
+        }
+
+        #gameOver button {
+            background: #ff0000;
+            color: #fff;
+            border: none;
+            padding: 15px 30px;
+            font-size: 18px;
+            cursor: pointer;
+            border-radius: 5px;
+            transition: background 0.3s;
+        }
+
+        #gameOver button:hover {
+            background: #cc0000;
+        }
+
+        #instructions {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            color: #00ff00;
+            font-size: 12px;
+            opacity: 0.7;
+            text-shadow: 0 0 10px rgba(0, 255, 0, 0.5);
+            font-family: 'Courier New', monospace;
+        }
+    </style>
+</head>
+<body>
+    <div id="hud">
+        <div id="score">SCORE: 0</div>
+        <div id="health">
+            HEALTH: <span id="healthValue">100</span>/100
+            <div id="healthBar">
+                <div id="healthBarFill"></div>
+            </div>
+        </div>
+        <div id="baseHealth">
+            BASE: <span id="baseHealthValue">100</span>/100
+            <div id="baseHealthBar">
+                <div id="baseHealthBarFill"></div>
+            </div>
+        </div>
+        <div id="enemies">RED: 5 | BLUE: 3</div>
+    </div>
+
+    <div id="crosshair"></div>
+
+    <div id="gameOver">
+        <h1>GAME OVER</h1>
+        <p id="finalScore">Final Score: 0</p>
+        <button onclick="location.reload()">Restart</button>
+    </div>
+
+    <div id="instructions">
+        WASD: Move | Mouse: Look | Click: Shoot | ESC: Exit Pointer Lock
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // Game variables
+        const ARENA_SIZE = 100;
+        const PLAYER_HEIGHT = 1.7;
+        const ENEMY_SPEED = 0.05; // Rallentato
+        const ENEMY_SIZE = 1;
+        const BLUE_ENEMY_SIZE = 1.5;
+        const ENEMY_DAMAGE = 15;
+        const BLUE_ENEMY_DAMAGE = 10;
+        const ENEMY_KILL_SCORE = 10;
+        const INITIAL_RED_ENEMIES = 5;
+        const INITIAL_BLUE_ENEMIES = 3;
+        const INITIAL_HEALTH = 100;
+        const INITIAL_BASE_HEALTH = 100;
+        const RED_ENEMY_MAX_HEALTH = 20;
+        const BLUE_ENEMY_MAX_HEALTH = 50;
+
+        let scene, camera, renderer, controls;
+        let enemies = [];
+        let baseHealth = INITIAL_BASE_HEALTH;
+        let baseMesh;
+        let score = 0;
+        let health = INITIAL_HEALTH;
+        let gameOver = false;
+        let lastShootTime = 0;
+        const SHOOT_COOLDOWN = 100;
+
+        // Keyboard state
+        const keys = {};
+
+        // Init Three.js
+        function init() {
+            // Scene
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x87ceeb);
+            scene.fog = new THREE.Fog(0x87ceeb, 150, 200);
+
+            // Camera
+            camera = new THREE.PerspectiveCamera(
+                75,
+                window.innerWidth / window.innerHeight,
+                0.1,
+                1000
+            );
+            camera.position.set(0, PLAYER_HEIGHT, 0);
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            document.body.appendChild(renderer.domElement);
+
+            // Lighting
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambientLight);
+
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            directionalLight.position.set(50, 100, 50);
+            directionalLight.castShadow = true;
+            directionalLight.shadow.mapSize.width = 2048;
+            directionalLight.shadow.mapSize.height = 2048;
+            directionalLight.shadow.camera.left = -ARENA_SIZE / 2;
+            directionalLight.shadow.camera.right = ARENA_SIZE / 2;
+            directionalLight.shadow.camera.top = ARENA_SIZE / 2;
+            directionalLight.shadow.camera.bottom = -ARENA_SIZE / 2;
+            scene.add(directionalLight);
+
+            // Arena - Pavimento con griglia
+            const floorGeometry = new THREE.PlaneGeometry(ARENA_SIZE, ARENA_SIZE);
+            const floorMaterial = new THREE.MeshLambertMaterial({ color: 0x90ee90 });
+            const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // Griglia visibile
+            const gridHelper = new THREE.GridHelper(ARENA_SIZE, 20, 0x888888, 0xcccccc);
+            gridHelper.position.y = 0.01;
+            scene.add(gridHelper);
+
+            // Cristallo base al centro
+            createBase();
+
+            // Muri invisibili (collisione)
+            const wallMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0 });
+            const wallHeight = 50;
+            const wallThickness = 0.5;
+
+            // Muro Nord
+            const northWall = new THREE.Mesh(
+                new THREE.BoxGeometry(ARENA_SIZE, wallHeight, wallThickness),
+                wallMaterial
+            );
+            northWall.position.set(0, wallHeight / 2, -ARENA_SIZE / 2);
+            scene.add(northWall);
+
+            // Muro Sud
+            const southWall = new THREE.Mesh(
+                new THREE.BoxGeometry(ARENA_SIZE, wallHeight, wallThickness),
+                wallMaterial
+            );
+            southWall.position.set(0, wallHeight / 2, ARENA_SIZE / 2);
+            scene.add(southWall);
+
+            // Muro Est
+            const eastWall = new THREE.Mesh(
+                new THREE.BoxGeometry(wallThickness, wallHeight, ARENA_SIZE),
+                wallMaterial
+            );
+            eastWall.position.set(ARENA_SIZE / 2, wallHeight / 2, 0);
+            scene.add(eastWall);
+
+            // Muro Ovest
+            const westWall = new THREE.Mesh(
+                new THREE.BoxGeometry(wallThickness, wallHeight, ARENA_SIZE),
+                wallMaterial
+            );
+            westWall.position.set(-ARENA_SIZE / 2, wallHeight / 2, 0);
+            scene.add(westWall);
+
+            // Simple FPS controls
+            initControls();
+
+            // Spawn nemici
+            spawnEnemies(INITIAL_RED_ENEMIES, 'red');
+            spawnEnemies(INITIAL_BLUE_ENEMIES, 'blue');
+
+            // Event listeners
+            window.addEventListener('click', onShoot);
+            window.addEventListener('keydown', onKeyDown);
+            window.addEventListener('keyup', onKeyUp);
+            window.addEventListener('resize', onWindowResize);
+
+            // Start game loop
+            animate();
+        }
+
+        function initControls() {
+            // Movimento libero con mouse look - implementazione semplice
+            let yaw = 0;
+            let pitch = 0;
+
+            document.addEventListener('pointerlockchange', () => {
+                if (document.pointerLockElement === document.body) {
+                    document.addEventListener('mousemove', onMouseMove);
+                } else {
+                    document.removeEventListener('mousemove', onMouseMove);
+                }
+            });
+
+            document.body.addEventListener('click', () => {
+                document.body.requestPointerLock?.();
+            });
+
+            function onMouseMove(e) {
+                const sensitivity = 0.002;
+                yaw -= e.movementX * sensitivity;
+                pitch -= e.movementY * sensitivity;
+
+                pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, pitch));
+
+                camera.rotation.order = 'YXZ';
+                camera.rotation.y = yaw;
+                camera.rotation.x = pitch;
+            }
+        }
+
+        function createBase() {
+            // Cristallo protetto al centro
+            const baseGeometry = new THREE.OctahedronGeometry(2, 2);
+            const baseMaterial = new THREE.MeshPhongMaterial({ 
+                color: 0x00ffff,
+                emissive: 0x00ffff,
+                emissiveIntensity: 0.5
+            });
+            baseMesh = new THREE.Mesh(baseGeometry, baseMaterial);
+            baseMesh.position.set(0, 2, 0);
+            baseMesh.castShadow = true;
+            baseMesh.receiveShadow = true;
+            scene.add(baseMesh);
+
+            // Barra vita del cristallo (testo 3D)
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffff00';
+            ctx.font = 'bold 40px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('BASE', 128, 45);
+
+            const texture = new THREE.CanvasTexture(canvas);
+            const spriteGeometry = new THREE.PlaneGeometry(4, 1);
+            const spriteMaterial = new THREE.MeshBasicMaterial({ map: texture, transparent: true });
+            const label = new THREE.Mesh(spriteGeometry, spriteMaterial);
+            label.position.set(0, 5, 0);
+            scene.add(label);
+        }
+
+        function spawnEnemies(count, type) {
+            for (let i = 0; i < count; i++) {
+                const angle = (i / count) * Math.PI * 2;
+                const distance = 30 + Math.random() * 10;
+                const x = Math.cos(angle) * distance;
+                const z = Math.sin(angle) * distance;
+
+                // Proprietà per tipo
+                let size, color, maxHealth, canAttack;
+                if (type === 'red') {
+                    size = ENEMY_SIZE;
+                    color = 0xff0000;
+                    maxHealth = RED_ENEMY_MAX_HEALTH;
+                    canAttack = false;
+                } else {
+                    size = BLUE_ENEMY_SIZE;
+                    color = 0x0066ff;
+                    maxHealth = BLUE_ENEMY_MAX_HEALTH;
+                    canAttack = true;
+                }
+
+                const enemyGeometry = new THREE.BoxGeometry(size, size, size);
+                const enemyMaterial = new THREE.MeshPhongMaterial({ color: color });
+                const enemy = new THREE.Mesh(enemyGeometry, enemyMaterial);
+                enemy.position.set(x, size / 2, z);
+                enemy.castShadow = true;
+                enemy.receiveShadow = true;
+                scene.add(enemy);
+
+                // Crea barra vita 3D per il nemico
+                const healthBarGroup = createEnemyHealthBar(maxHealth);
+                enemy.add(healthBarGroup);
+
+                enemies.push({
+                    mesh: enemy,
+                    position: new THREE.Vector3(x, size / 2, z),
+                    velocity: new THREE.Vector3(0, 0, 0),
+                    type: type,
+                    health: maxHealth,
+                    maxHealth: maxHealth,
+                    canAttack: canAttack,
+                    lastDamageTime: 0,
+                    healthBarGroup: healthBarGroup,
+                    healthBarFill: healthBarGroup.children[1]
+                });
+            }
+        }
+
+        function createEnemyHealthBar(maxHealth) {
+            const group = new THREE.Group();
+            
+            // Sfondo barra
+            const bgGeometry = new THREE.PlaneGeometry(2, 0.3);
+            const bgMaterial = new THREE.MeshBasicMaterial({ color: 0x000000 });
+            const bgMesh = new THREE.Mesh(bgGeometry, bgMaterial);
+            bgMesh.position.z = 0.1;
+            group.add(bgMesh);
+
+            // Barra riempimento
+            const barGeometry = new THREE.PlaneGeometry(2, 0.3);
+            const barMaterial = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
+            const barMesh = new THREE.Mesh(barGeometry, barMaterial);
+            barMesh.position.z = 0.15;
+            group.add(barMesh);
+
+            // Posiziona sopra il nemico
+            group.position.set(0, 3, 0);
+            group.scale.set(0.5, 0.5, 1);
+
+            return group;
+        }
+
+        function updateEnemyHealthBar(enemy) {
+            const healthPercent = Math.max(0, enemy.health / enemy.maxHealth);
+            enemy.healthBarFill.scale.x = healthPercent;
+            
+            if (healthPercent <= 0.3) {
+                enemy.healthBarFill.material.color.setHex(0xff0000);
+            } else {
+                enemy.healthBarFill.material.color.setHex(0x00ff00);
+            }
+        }
+
+        function onShoot() {
+            if (gameOver) return;
+
+            const now = Date.now();
+            if (now - lastShootTime < SHOOT_COOLDOWN) return;
+            lastShootTime = now;
+
+            const raycaster = new THREE.Raycaster();
+            raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+
+            const hits = raycaster.intersectObjects(enemies.map(e => e.mesh));
+
+            if (hits.length > 0) {
+                const hitMesh = hits[0].object;
+                const enemyIndex = enemies.findIndex(e => e.mesh === hitMesh);
+                
+                if (enemyIndex !== -1) {
+                    const enemy = enemies[enemyIndex];
+                    enemy.health -= 10; // Danno per colpo
+
+                    updateEnemyHealthBar(enemy);
+
+                    if (enemy.health <= 0) {
+                        // Nemico distrutto
+                        scene.remove(enemy.mesh);
+                        enemies.splice(enemyIndex, 1);
+                        score += ENEMY_KILL_SCORE;
+                        updateHUD();
+
+                        // Spawn nuovo nemico dello stesso tipo
+                        const type = enemy.type;
+                        spawnEnemies(1, type);
+                    }
+                }
+            }
+        }
+
+        function onKeyDown(e) {
+            keys[e.key.toUpperCase()] = true;
+        }
+
+        function onKeyUp(e) {
+            keys[e.key.toUpperCase()] = false;
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function updatePlayerMovement() {
+            const moveSpeed = 0.3;
+            const direction = new THREE.Vector3();
+
+            // Ottieni direzione forward/backward dalla rotazione della camera
+            const forward = new THREE.Vector3(0, 0, -1);
+            forward.applyAxisAngle(new THREE.Vector3(0, 1, 0), camera.rotation.y);
+
+            const right = new THREE.Vector3(1, 0, 0);
+            right.applyAxisAngle(new THREE.Vector3(0, 1, 0), camera.rotation.y);
+
+            if (keys['W']) direction.addScaledVector(forward, moveSpeed);
+            if (keys['S']) direction.addScaledVector(forward, -moveSpeed);
+            if (keys['A']) direction.addScaledVector(right, -moveSpeed);
+            if (keys['D']) direction.addScaledVector(right, moveSpeed);
+
+            // Limita movimento dentro l'arena
+            const newPos = camera.position.clone().add(direction);
+            const boundary = ARENA_SIZE / 2 - 2;
+
+            if (Math.abs(newPos.x) < boundary && Math.abs(newPos.z) < boundary) {
+                camera.position.add(direction);
+            }
+        }
+
+        function updateEnemies() {
+            const playerPos = camera.position;
+
+            enemies.forEach((enemy, index) => {
+                const directionToPlayer = playerPos.clone().sub(enemy.position).normalize();
+                directionToPlayer.y = 0;
+
+                // Scegli il target: giocatore per blu, base per rossi
+                let direction;
+                if (enemy.canAttack) {
+                    // Nemici blu: attaccano il giocatore
+                    direction = directionToPlayer;
+                } else {
+                    // Nemici rossi: si muovono verso il cristallo
+                    direction = baseMesh.position.clone().sub(enemy.position).normalize();
+                    direction.y = 0;
+                }
+
+                enemy.position.add(direction.multiplyScalar(ENEMY_SPEED));
+                enemy.mesh.position.copy(enemy.position);
+
+                // Danno al giocatore (solo nemici blu)
+                if (enemy.canAttack) {
+                    const distanceToPlayer = playerPos.distanceTo(enemy.position);
+                    if (distanceToPlayer < enemy.mesh.geometry.parameters.width / 2 + 0.5) {
+                        const now = Date.now();
+                        if (now - enemy.lastDamageTime > 1000) { // Danno ogni 1 secondo
+                            health -= BLUE_ENEMY_DAMAGE;
+                            enemy.lastDamageTime = now;
+                            updateHUD();
+
+                            if (health <= 0) {
+                                endGame();
+                            }
+                        }
+                    }
+                }
+
+                // Danno alla base (nemici blu)
+                if (enemy.canAttack) {
+                    const distanceToBase = baseMesh.position.distanceTo(enemy.position);
+                    if (distanceToBase < 3) {
+                        const now = Date.now();
+                        if (now - enemy.lastDamageTime > 1500) {
+                            baseHealth -= BLUE_ENEMY_DAMAGE / 2;
+                            enemy.lastDamageTime = now;
+                            updateHUD();
+
+                            if (baseHealth <= 0) {
+                                endGame('base');
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        function updateHUD() {
+            document.getElementById('score').textContent = `SCORE: ${score}`;
+            document.getElementById('healthValue').textContent = Math.max(0, health);
+            
+            const healthPercent = Math.max(0, (health / INITIAL_HEALTH) * 100);
+            const healthBar = document.getElementById('healthBarFill');
+            healthBar.style.width = healthPercent + '%';
+            
+            if (health <= 30) {
+                healthBar.classList.add('low');
+            } else {
+                healthBar.classList.remove('low');
+            }
+
+            // Base health
+            document.getElementById('baseHealthValue').textContent = Math.max(0, Math.ceil(baseHealth));
+            const baseHealthPercent = Math.max(0, (baseHealth / INITIAL_BASE_HEALTH) * 100);
+            const baseHealthBar = document.getElementById('baseHealthBarFill');
+            baseHealthBar.style.width = baseHealthPercent + '%';
+            
+            if (baseHealth <= 30) {
+                baseHealthBar.classList.add('low');
+            } else {
+                baseHealthBar.classList.remove('low');
+            }
+
+            const redCount = enemies.filter(e => e.type === 'red').length;
+            const blueCount = enemies.filter(e => e.type === 'blue').length;
+            document.getElementById('enemies').textContent = `RED: ${redCount} | BLUE: ${blueCount}`;
+        }
+
+        function endGame(reason = 'health') {
+            gameOver = true;
+            document.getElementById('gameOver').style.display = 'block';
+            
+            let endMessage = 'GAME OVER';
+            if (reason === 'base') {
+                endMessage = 'BASE DESTROYED!';
+            }
+            
+            document.getElementById('gameOver').querySelector('h1').textContent = endMessage;
+            document.getElementById('finalScore').textContent = `Final Score: ${score}`;
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (!gameOver) {
+                updatePlayerMovement();
+                updateEnemies();
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // Start
+        window.addEventListener('load', init);
+    </script>
+</body>
+</html>
